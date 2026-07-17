@@ -448,32 +448,53 @@ pub fn intraslab_zone_labels() -> Vec<(&'static str, u32)> {
 /// vía [`hazard::sum_curves`] — matemáticamente idéntico a una integral con
 /// GMPE por fuente (que `hazard_curve` no soporta en v1, ver `hazard.rs`).
 pub fn chile_hazard_curve(site: (f64, f64, f64), im: Im, levels: &[f64], dm: f64) -> Vec<f64> {
+    chile_hazard_curve_batch(&[site], im, levels, dm).pop().expect("un sitio de entrada da una curva de salida")
+}
+
+/// Igual que [`chile_hazard_curve`], pero para muchos sitios a la vez —
+/// construye la zonación completa (113 fallas corticales + 4 zonas
+/// interfase + 20 sub-zonas intraslab, con la discretización en grilla de
+/// cada `AreaSource`) UNA SOLA VEZ y la reusa para todos los `sites`, en vez
+/// de reconstruirla por sitio como haría llamar a `chile_hazard_curve` en un
+/// bucle. Pensado para generar mapas de peligro (grilla de sitios) — ver
+/// `asperity-cli`, subcomando `map`.
+pub fn chile_hazard_curve_batch(sites: &[(f64, f64, f64)], im: Im, levels: &[f64], dm: f64) -> Vec<Vec<f64>> {
     let crustal = crustal_faults();
     let mechanisms = crustal_mechanisms();
-    let mut curves = Vec::new();
-    for mech in [FaultMechanism::StrikeSlip, FaultMechanism::Reverse, FaultMechanism::Normal] {
-        let group: Vec<&dyn Source> = crustal
-            .iter()
-            .zip(&mechanisms)
-            .filter(|(_, &m)| m == mech)
-            .map(|(f, _)| f as &dyn Source)
+    let mech_groups: Vec<(FaultMechanism, Vec<&dyn Source>)> =
+        [FaultMechanism::StrikeSlip, FaultMechanism::Reverse, FaultMechanism::Normal]
+            .into_iter()
+            .filter_map(|mech| {
+                let group: Vec<&dyn Source> = crustal
+                    .iter()
+                    .zip(&mechanisms)
+                    .filter(|(_, &m)| m == mech)
+                    .map(|(f, _)| f as &dyn Source)
+                    .collect();
+                (!group.is_empty()).then_some((mech, group))
+            })
             .collect();
-        if !group.is_empty() {
-            curves.push(hazard::hazard_curve(&Bssa14 { mech }, &group, site, im, levels, dm));
-        }
-    }
 
     let interface = interface_zones();
     let interface_refs: Vec<&dyn Source> = interface.iter().map(|z| z as &dyn Source).collect();
-    let interface_curve =
-        hazard::hazard_curve(&Montalva17::interface(), &interface_refs, site, im, levels, dm);
-    curves.push(interface_curve);
 
-    for (zone, depth) in intraslab_zones().iter().zip(intraslab_depths_km()) {
-        let refs: [&dyn Source; 1] = [zone as &dyn Source];
-        curves.push(hazard::hazard_curve(&Montalva17::intraslab(depth), &refs, site, im, levels, dm));
-    }
-    hazard::sum_curves(&curves)
+    let intraslab: Vec<(AreaSource, f64)> = intraslab_zones().into_iter().zip(intraslab_depths_km()).collect();
+
+    sites
+        .iter()
+        .map(|&site| {
+            let mut curves = Vec::new();
+            for (mech, group) in &mech_groups {
+                curves.push(hazard::hazard_curve(&Bssa14 { mech: *mech }, group, site, im, levels, dm));
+            }
+            curves.push(hazard::hazard_curve(&Montalva17::interface(), &interface_refs, site, im, levels, dm));
+            for (zone, depth) in &intraslab {
+                let refs: [&dyn Source; 1] = [zone as &dyn Source];
+                curves.push(hazard::hazard_curve(&Montalva17::intraslab(*depth), &refs, site, im, levels, dm));
+            }
+            hazard::sum_curves(&curves)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -656,3 +677,4 @@ mod tests {
         }
     }
 }
+

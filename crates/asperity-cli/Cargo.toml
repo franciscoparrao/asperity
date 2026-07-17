@@ -11,3 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 asperity-core = { path = "../asperity-core" }
+# Motor hermano (path-dep) para `asperity map` -- escritura de GeoTIFF.
+# Mismo patrón que `tremor-cli` (comando `vs30`). Backend nativo (tiff), sin GDAL.
+surtgis-core = { path = "../../../surtgis/crates/core", default-features = false }
