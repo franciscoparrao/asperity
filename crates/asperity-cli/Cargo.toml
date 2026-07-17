@@ -1,0 +1,13 @@
+[package]
+name = "asperity-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for asperity — Probabilistic Seismic Hazard Analysis"
+
+[[bin]]
+name = "asperity"
+path = "src/main.rs"
+
+[dependencies]
+asperity-core = { path = "../asperity-core" }

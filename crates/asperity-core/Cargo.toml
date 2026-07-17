@@ -1,0 +1,13 @@
+[package]
+name = "asperity-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Probabilistic Seismic Hazard Analysis (PSHA) — core, reuses the tremor GMPE kernel"
+
+[dependencies]
+# Reuso real del kernel de GMPEs (ver README): tremor es el dueño de las GMPEs.
+tremor-core = { path = "../../../tremor/crates/tremor-core" }
+# Recurrencia G-R (a/b-value) desde un catálogo real: omori es el dueño del
+# ajuste estadístico, asperity solo lo consume (patrón nowcast).
+omori-core = { path = "../../../omori/crates/omori-core" }

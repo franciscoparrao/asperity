@@ -1,0 +1,36 @@
+                                   0.1                                                                          10
+
+                                                                                  Hand Solution
+                                                                                  EQ-Elements
+                                                                                  EZ-Frisk
+                                                                                  Faultsource_20, mrs 3.1
+                                                                                  FRISK88M, v 2.05
+                                                                                  Haz38
+                                                                                  HAZDIR
+                                                                                  OpenSHA
+                                                                                  XCD52, HAZ50, TREE50
+
+                                  0.01                                                                          100
+Annual Exceedance Probability
+
+
+
+
+                                                                                                                      Return Period (years)
+                                 0.001                                                                          1,000
+
+
+
+
+                                0.0001                                                                          10,000
+                                         0        0.2              0.4            0.6         0.8           1
+                                         0        0.2              0.4              0.6       0.8           1
+                                                             Peak Ground Acceleration (g)
+                                                             Peak Ground Acceleration(g)
+
+                                    PEER PSHA VERIFICATION
+                                                                                                                      Figure
+                                                                         TEST SET 1, CASE 9b, SITE 7                   3.90
+
+                                                                    A - 106
+
