@@ -19,14 +19,33 @@ use crate::scalerel::MagAreaScaling;
 pub trait Source {
     /// Recurrencia Gutenberg-Richter de la fuente.
     fn gr(&self) -> &GutenbergRichter;
-    /// Pares `(peso, distancia_km)` que discretizan la distribución de
-    /// distancia fuente-sitio a la magnitud `mag`; los pesos suman 1.0.
+
+    /// Recorre cada par `(peso, distancia_km)` de la distribución de distancia
+    /// fuente-sitio a la magnitud `mag`, invocando `f` una vez por par (los
+    /// pesos suman 1.0). Es la vía SIN asignación: `f` acumula en el sitio de
+    /// llamada en vez de materializar un `Vec`. La diferencia importa donde se
+    /// llama en caliente — `fragility` lo invoca por (fuente × bin de magnitud
+    /// × activo), decenas de miles de veces sobre zonas de cientos de celdas.
     ///
     /// `mag` existe para las fuentes que escalan el tamaño de ruptura con la
     /// magnitud ([`FaultSource`], vía [`crate::scalerel`]) — [`PointSource`] y
     /// [`AreaSource`] lo ignoran hoy (v1: sin escalamiento M→área para zonas
     /// distribuidas, ver `chile.rs` y `validation/README.md`).
-    fn distance_distribution(&self, site_lon: f64, site_lat: f64, mag: f64) -> Vec<(f64, f64)>;
+    ///
+    /// `f` es `&mut dyn FnMut` (no un genérico) para que el trait siga siendo
+    /// objeto-seguro — `hazard_curve` recibe `&[&dyn Source]`.
+    fn for_each_distance(&self, site_lon: f64, site_lat: f64, mag: f64, f: &mut dyn FnMut(f64, f64));
+
+    /// Igual que [`for_each_distance`](Self::for_each_distance) pero colecta en
+    /// un `Vec` — comodidad para tests y para los llamadores que REUSAN la
+    /// distribución (p. ej. `hazard_curve` la precalcula por bin de magnitud y
+    /// la reusa en todos los niveles de intensidad). Método provisto sobre
+    /// `for_each_distance`; no lo sobrescribas.
+    fn distance_distribution(&self, site_lon: f64, site_lat: f64, mag: f64) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        self.for_each_distance(site_lon, site_lat, mag, &mut |w, r| out.push((w, r)));
+        out
+    }
 }
 
 /// Distancia hipocentral (km), aproximación plana local (válida a escala de
@@ -53,8 +72,8 @@ impl Source for PointSource {
     fn gr(&self) -> &GutenbergRichter {
         &self.gr
     }
-    fn distance_distribution(&self, site_lon: f64, site_lat: f64, _mag: f64) -> Vec<(f64, f64)> {
-        vec![(1.0, hypo_km(self.lon, self.lat, self.depth, site_lon, site_lat))]
+    fn for_each_distance(&self, site_lon: f64, site_lat: f64, _mag: f64, f: &mut dyn FnMut(f64, f64)) {
+        f(1.0, hypo_km(self.lon, self.lat, self.depth, site_lon, site_lat));
     }
 }
 
@@ -67,13 +86,23 @@ impl Source for PointSource {
 /// distancia de la zona.
 #[derive(Debug, Clone)]
 pub struct AreaSource {
-    pub vertices: Vec<(f64, f64)>,
+    /// Privado a propósito: junto con `grid_km` determina `grid`, que se
+    /// precalcula en el constructor. Si fueran públicos, mutarlos dejaría la
+    /// caché obsoleta en silencio.
+    vertices: Vec<(f64, f64)>,
     pub depth: f64,
     pub gr: GutenbergRichter,
-    pub grid_km: f64,
+    grid_km: f64,
+    /// Discretización del polígono en celdas interiores, calculada UNA vez al
+    /// construir. Es invariante al sitio y a la magnitud, pero
+    /// `distance_distribution` se llama por (fuente × bin de magnitud × sitio)
+    /// — recalcularla ahí dominaba el tiempo de `fragility` (~72 000 llamadas
+    /// para una cartera de 200 activos) y saturaba el ancho de banda de
+    /// memoria, limitando el paralelismo a 2.6x en 16 núcleos.
     /// Escalamiento M→área opcional (v2) — ver [`AreaSource::with_scaling`].
     /// `None` (vía [`AreaSource::new`]): distancia hipocentral pura para
     /// toda M, como V1.
+    grid: Vec<(f64, f64)>,
     scaling: Option<AreaScaling>,
 }
 
@@ -95,7 +124,7 @@ impl AreaSource {
     /// la misma para toda magnitud (comportamiento V1, correcto para Rhypo —
     /// ver [`with_scaling`](Self::with_scaling) para Rjb/Rrup).
     pub fn new(vertices: Vec<(f64, f64)>, depth: f64, gr: GutenbergRichter, grid_km: f64) -> Self {
-        Self { vertices, depth, gr, grid_km, scaling: None }
+        Self::build(vertices, depth, gr, grid_km, None)
     }
 
     /// Zona con escalamiento M→área (v2): a cada magnitud, la distancia de
@@ -147,7 +176,30 @@ impl AreaSource {
         grid_km: f64,
         scaling: AreaScaling,
     ) -> Self {
-        Self { vertices, depth, gr, grid_km, scaling: Some(scaling) }
+        Self::build(vertices, depth, gr, grid_km, Some(scaling))
+    }
+
+    /// Constructor común: arma la zona y precalcula su grilla.
+    fn build(
+        vertices: Vec<(f64, f64)>,
+        depth: f64,
+        gr: GutenbergRichter,
+        grid_km: f64,
+        scaling: Option<AreaScaling>,
+    ) -> Self {
+        let mut zone = Self { vertices, depth, gr, grid_km, grid: Vec::new(), scaling };
+        zone.grid = zone.compute_grid_points();
+        zone
+    }
+
+    /// Vértices del polígono (lectura; ver el campo para por qué es privado).
+    pub fn vertices(&self) -> &[(f64, f64)] {
+        &self.vertices
+    }
+
+    /// Espaciamiento de la grilla de discretización, en km.
+    pub fn grid_km(&self) -> f64 {
+        self.grid_km
     }
 
     fn bbox(&self) -> (f64, f64, f64, f64) {
@@ -188,7 +240,9 @@ impl AreaSource {
         (slon / n, slat / n)
     }
 
-    fn grid_points(&self) -> Vec<(f64, f64)> {
+    /// Discretiza el polígono. Solo se invoca desde [`Self::build`]: el
+    /// resultado vive en `self.grid`.
+    fn compute_grid_points(&self) -> Vec<(f64, f64)> {
         let (lon_min, lon_max, lat_min, lat_max) = self.bbox();
         let lat_mean = 0.5 * (lat_min + lat_max);
         let dlat = self.grid_km / 111.32;
@@ -249,18 +303,18 @@ impl Source for AreaSource {
     fn gr(&self) -> &GutenbergRichter {
         &self.gr
     }
-    fn distance_distribution(&self, site_lon: f64, site_lat: f64, mag: f64) -> Vec<(f64, f64)> {
+    fn for_each_distance(&self, site_lon: f64, site_lat: f64, mag: f64, f: &mut dyn FnMut(f64, f64)) {
         let radius_km = self.shrink_radius_km(mag);
         let strike_deg = self.scaling.map_or(0.0, |s| s.strike_deg);
-        let pts = self.grid_points();
-        if pts.is_empty() {
+        if self.grid.is_empty() {
             let (clon, clat) = self.centroid();
-            return vec![(1.0, self.shrunk_hypo_km(clon, clat, site_lon, site_lat, radius_km, strike_deg))];
+            f(1.0, self.shrunk_hypo_km(clon, clat, site_lon, site_lat, radius_km, strike_deg));
+            return;
         }
-        let w = 1.0 / pts.len() as f64;
-        pts.iter()
-            .map(|&(lon, lat)| (w, self.shrunk_hypo_km(lon, lat, site_lon, site_lat, radius_km, strike_deg)))
-            .collect()
+        let w = 1.0 / self.grid.len() as f64;
+        for &(lon, lat) in &self.grid {
+            f(w, self.shrunk_hypo_km(lon, lat, site_lon, site_lat, radius_km, strike_deg));
+        }
     }
 }
 
@@ -312,7 +366,7 @@ impl Source for FaultSource {
     fn gr(&self) -> &GutenbergRichter {
         &self.gr
     }
-    fn distance_distribution(&self, site_lon: f64, site_lat: f64, mag: f64) -> Vec<(f64, f64)> {
+    fn for_each_distance(&self, site_lon: f64, site_lat: f64, mag: f64, f: &mut dyn FnMut(f64, f64)) {
         let (len, width) = self.msr.rupture_dimensions_km(
             mag,
             self.rupture_aspect_ratio,
@@ -339,15 +393,14 @@ impl Source for FaultSource {
             }
         };
         if slack <= 1e-6 {
-            return vec![(1.0, dist_at(0.0))];
+            f(1.0, dist_at(0.0));
+            return;
         }
         let w = 1.0 / N_FLOAT as f64;
-        (0..N_FLOAT)
-            .map(|i| {
-                let offset = -0.5 * slack + slack * (i as f64) / (N_FLOAT as f64 - 1.0);
-                (w, dist_at(offset))
-            })
-            .collect()
+        for i in 0..N_FLOAT {
+            let offset = -0.5 * slack + slack * (i as f64) / (N_FLOAT as f64 - 1.0);
+            f(w, dist_at(offset));
+        }
     }
 }
 

@@ -13,27 +13,48 @@ pub struct GutenbergRichter {
 
 impl GutenbergRichter {
     /// Ajusta `b` (Tinti & Mulargia 1987, vía `omori::gr::b_value_tinti_mulargia`)
-    /// y `a` (`omori::gr::a_value`) desde un catálogo real, cerrando la cadena
+    /// y `a` ANUALIZADA desde un catálogo real, cerrando la cadena
     /// omori → asperity. `mc`: magnitud de completitud; `dm`: ancho de bin del
     /// catálogo (0.1 típico; `0.0` con magnitudes continuas usa Aki-Utsu en
     /// vez de Tinti-Mulargia, que exige `dm > 0`). `m_max`: magnitud máxima
     /// creíble para la fuente (no viene del catálogo — es un juicio experto
-    /// aparte, típicamente de la falla/zona completa).
+    /// aparte, típicamente de la falla/zona completa). `duration_years`: lapso
+    /// del catálogo EN AÑOS.
+    ///
+    /// ⚠ Dos requisitos que el PSHA impone y que el llamador debe garantizar:
+    ///
+    /// 1. **Catálogo DECLUSTERIZADO** (solo eventos de fondo / mainshocks): la
+    ///    integral de Cornell-McGuire asume ocurrencia de Poisson, que las
+    ///    réplicas violan. Declusteriza antes con `omori::decluster`
+    ///    (Reasenberg o Gardner-Knopoff) y pasa `output.background()`.
+    /// 2. **Tasa ANUAL, no conteo**: `omori::gr::a_value` da la `a` de
+    ///    `N(≥M) = 10^(a − bM)` con `N` el CONTEO sobre el lapso del catálogo.
+    ///    Acá se anualiza (`a − log10(duration_years)`) para que
+    ///    [`total_rate`](Self::total_rate) sea una tasa anual —lo que espera la
+    ///    integral de peligro—, no un conteo. omori no puede hacerlo solo: su
+    ///    `Event::time` es de unidad definida por el llamador (días típicamente),
+    ///    así que el lapso en años lo provee quien llama.
     ///
     /// `None` si el catálogo no tiene eventos sobre el corte de completitud
-    /// (mismos casos que degeneran el ajuste de `omori::gr`).
+    /// (mismos casos que degeneran el ajuste de `omori::gr`), o si
+    /// `duration_years` no es finito y positivo.
     pub fn from_catalog(
         cat: &omori_core::catalog::Catalog,
         mc: f64,
         dm: f64,
         m_max: f64,
+        duration_years: f64,
     ) -> Option<Self> {
+        if !duration_years.is_finite() || duration_years <= 0.0 {
+            return None;
+        }
         let b = if dm > 0.0 {
             omori_core::gr::b_value_tinti_mulargia(cat, mc, dm)?
         } else {
             omori_core::gr::b_value_aki_utsu(cat, mc, dm)?
         };
-        let a = omori_core::gr::a_value(cat, b, mc, dm);
+        // a_value es conteo (log10 N + b·mc); anualizar restando log10(años).
+        let a = omori_core::gr::a_value(cat, b, mc, dm) - duration_years.log10();
         Some(Self { a, b, m_min: mc, m_max })
     }
 
@@ -107,17 +128,28 @@ mod tests {
             }
         }
         let cat = Catalog::new(ev);
-        let gr = GutenbergRichter::from_catalog(&cat, 3.0, 0.1, 8.0).unwrap();
+        // 50 años de catálogo: la tasa anual debe ser 1/50 del conteo.
+        let gr = GutenbergRichter::from_catalog(&cat, 3.0, 0.1, 8.0, 50.0).unwrap();
         assert!((gr.b - 1.0).abs() < 0.01, "b={}", gr.b);
         assert_eq!(gr.m_min, 3.0);
         assert_eq!(gr.m_max, 8.0);
         assert!(gr.total_rate() > 0.0);
+        // total_rate anual = conteo(≥mc) / años. El generador pone
+        // N(≥3.0) = 1e6·(1 - 10^-0.1)·Σ10^-m ≈ 1e6·10^-3·... ; en vez de
+        // recomputarlo, verifico la relación de anualización: correr con
+        // otra duración escala la tasa exactamente por el cociente inverso.
+        let gr10 = GutenbergRichter::from_catalog(&cat, 3.0, 0.1, 8.0, 10.0).unwrap();
+        assert!((gr10.total_rate() / gr.total_rate() - 5.0).abs() < 1e-9, "anualización mal escalada");
+        assert!((gr10.b - gr.b).abs() < 1e-12, "b no debe depender de la duración");
     }
 
     #[test]
-    fn from_catalog_none_on_empty() {
-        use omori_core::catalog::Catalog;
-        let cat = Catalog::new(Vec::new());
-        assert!(GutenbergRichter::from_catalog(&cat, 3.0, 0.1, 8.0).is_none());
+    fn from_catalog_none_on_empty_or_bad_duration() {
+        use omori_core::catalog::{Catalog, Event};
+        let empty = Catalog::new(Vec::new());
+        assert!(GutenbergRichter::from_catalog(&empty, 3.0, 0.1, 8.0, 10.0).is_none());
+        // duración no positiva → None (no dividir por cero al anualizar).
+        let cat = Catalog::new(vec![Event::new(0.0, -71.0, -33.0, 10.0, 4.0)]);
+        assert!(GutenbergRichter::from_catalog(&cat, 3.0, 0.1, 8.0, 0.0).is_none());
     }
 }
