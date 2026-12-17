@@ -1,3 +1,11 @@
 /target
 Cargo.lock
 /.claude/
+
+# Notas internas de desarrollo (no se publican)
+CLAUDE.md
+PROMPT_INICIO.md
+CLAUDE.local.md
+.cargo/config.toml
+# Documento de terceros: se descarga desde PEER, no se redistribuye
+validation/reference/peer_2010_106.pdf

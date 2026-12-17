@@ -48,3 +48,16 @@ cargo test
 
 El CLI solo expone fuente puntual por ahora; `AreaSource`/`FaultSource` se
 usan desde la librería (`asperity_core::source`).
+
+## Licencia
+
+El código se distribuye bajo MIT o Apache-2.0, a elección de quien lo use (`LICENSE-MIT`, `LICENSE-APACHE`).
+
+### Datos de terceros
+
+- `validation/data/ssm_chile.xml`: subconjunto del modelo GEM SARA v1.0, CC BY-SA 4.0 (ver `validation/data/LICENSE-SARA.md`).
+- PEER Report 2010/106 (Thomas, Wong y Abrahamson 2010): se usa como referencia de validación y se descarga desde https://peer.berkeley.edu/publications/2010-106; no se incluye en el repositorio.
+
+## Citación
+
+Parra, F. (2026). asperity. https://github.com/franciscoparrao/asperity
