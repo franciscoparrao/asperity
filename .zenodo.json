@@ -1,0 +1,34 @@
+{
+  "title": "asperity: probabilistic seismic hazard analysis (PSHA) in Rust",
+  "description": "Probabilistic seismic hazard analysis in Rust: hazard curves, uniform hazard spectra and disaggregation, built on the tremor ground-motion kernel. Includes a Chilean source model derived from the GEM SARA v1.0 model and verification against the PEER 2010/106 test cases and OpenQuake hazardlib.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "language": "eng",
+  "version": "0.1.0",
+  "creators": [
+    {
+      "name": "Parra, Francisco",
+      "affiliation": "Department of Informatics Engineering, Universidad de Santiago de Chile, Santiago, Chile",
+      "orcid": "0009-0006-0435-1854"
+    }
+  ],
+  "keywords": [
+    "seismic hazard",
+    "PSHA",
+    "hazard curve",
+    "Chile",
+    "GEM SARA",
+    "PEER",
+    "OpenQuake",
+    "Rust"
+  ],
+  "communities": [],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/franciscoparrao/asperity/tree/v0.1.0",
+      "relation": "isIdenticalTo",
+      "scheme": "url"
+    }
+  ]
+}
